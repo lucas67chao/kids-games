@@ -30,8 +30,8 @@
 <div id="scoreboard"></div>
 <canvas id="game"></canvas>
 <div id="help">
-  左邊玩家：<kbd>W</kbd><kbd>S</kbd> 前進後退、<kbd>A</kbd><kbd>D</kbd> 轉向、<kbd>F</kbd> 開火<br>
-  右邊玩家：<kbd>↑</kbd><kbd>↓</kbd> 前進後退、<kbd>←</kbd><kbd>→</kbd> 轉向、<kbd>Enter</kbd> 開火<br>
+  左邊玩家：<kbd>W</kbd><kbd>S</kbd> 前進後退、<kbd>A</kbd><kbd>D</kbd> 轉向、<kbd>F</kbd> 開火（按住連發）<br>
+  右邊玩家：<kbd>↑</kbd><kbd>↓</kbd> 前進後退、<kbd>←</kbd><kbd>→</kbd> 轉向、<kbd>Enter</kbd> 開火（按住連發）<br>
   按 <kbd>空白鍵</kbd> 開始。每台坦克 3 條命，子彈碰到牆（包括四周圍牆）會反彈一次！<br>
   <a href="../index.html">← 回遊戲選單</a>
 </div>
@@ -51,7 +51,7 @@ const 子彈大小 = 5;           // 子彈的半徑
 const 子彈反彈次數 = 1;       // 子彈碰到牆可以反彈幾次（改成 0 就不會反彈）
 const 會打到自己 = false;     // 改成 true：反彈回來的子彈也會打中自己（更刺激！）
 const 同時最多幾顆子彈 = 3;   // 每個人場上最多同時有幾顆子彈
-const 開火間隔 = 300;         // 兩次開火之間至少要等幾毫秒
+const 開火間隔 = 300;         // 兩次開火之間至少要等幾毫秒（按住開火鍵會照這個速度連發，數字越小射越快）
 const 生命數 = 3;             // 被打中幾次就輸掉這局
 const 贏幾局獲勝 = 3;         // 先贏幾局的人拿下整場比賽
 
@@ -254,6 +254,9 @@ function 更新() {
     if (!撞到東西(新x, 玩家.y, 坦克大小, 玩家)) 玩家.x = 新x;
     if (!撞到東西(玩家.x, 新y, 坦克大小, 玩家)) 玩家.y = 新y;
 
+    // 按住開火鍵就連發（開火() 裡面會檢查間隔，所以不會一次射太多）
+    if (按住的鍵[玩家.按鍵.開火]) 開火(玩家);
+
     if (玩家.被打中閃爍 > 0) 玩家.被打中閃爍 -= 1;
   }
 
@@ -394,11 +397,16 @@ function 畫坦克(玩家) {
   筆.fill();
   筆.restore();
 
-  // 頭上的愛心 = 剩下幾條命
-  筆.font = "14px sans-serif";
+  // 頭上顯示剩下幾條命，例如「♥ × 3」
+  const 剩下 = Math.max(玩家.生命, 0);
+  筆.font = "bold 15px sans-serif";
   筆.textAlign = "center";
   筆.fillStyle = "#ff4d6d";
-  筆.fillText("♥".repeat(Math.max(玩家.生命, 0)), 玩家.x, 玩家.y - 坦克大小 - 10);
+  筆.font = "bold 22px sans-serif";
+  筆.fillText("♥", 玩家.x - 14, 玩家.y - 坦克大小 - 9);
+  筆.font = "bold 15px sans-serif";
+  筆.fillStyle = "#ffffff";
+  筆.fillText("× " + 剩下, 玩家.x + 8, 玩家.y - 坦克大小 - 10);
 }
 
 function 寫大字(大標題, 顏色, 小標題) {
