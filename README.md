@@ -4,3 +4,4 @@
 
 - `index.html`：遊戲選單
 - `games/`：每個遊戲一個 HTML 檔
+- `games/controller-test.html`：手把（Joy-Con）測試頁，看按鈕和搖桿的編號

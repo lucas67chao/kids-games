@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<title>🎮 手把測試</title>
+<style>
+  body {
+    margin: 0; padding: 0 20px 40px;
+    background: #10131c; color: #e8ecf4;
+    font-family: "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  h1 { margin: 24px 0 4px; letter-spacing: 4px; }
+  p.sub { color: #9aa3b8; margin: 0 0 20px; text-align: center; line-height: 1.7; }
+  a { color: #5ad1ff; }
+  .pad {
+    width: min(92vw, 760px); margin-bottom: 20px; padding: 18px 22px;
+    background: #1b2030; border: 2px solid #3a4058; border-radius: 12px;
+  }
+  .pad h2 { margin: 0 0 4px; font-size: 20px; }
+  .info { color: #9aa3b8; font-size: 14px; margin-bottom: 12px; word-break: break-all; }
+  .row { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 6px; max-width: 420px; }
+  .btn {
+    width: 44px; height: 44px; border-radius: 50%;
+    background: #2a3045; border: 2px solid #4a5270;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: bold; color: #9aa3b8;
+  }
+  .btn.on { background: #ffd84a; border-color: #fff; color: #10131c; transform: scale(1.1); }
+  .axes { font-size: 14px; }
+  .axis { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
+  .bar { width: 140px; height: 12px; background: #2a3045; border-radius: 6px; position: relative; }
+  .bar i { position: absolute; top: -2px; width: 6px; height: 16px; background: #5ad1ff; border-radius: 3px; }
+  .stick { width: 110px; height: 110px; border-radius: 50%; border: 2px solid #4a5270; position: relative; }
+  .stick i { position: absolute; width: 18px; height: 18px; border-radius: 50%; background: #ff8a2a;
+             margin: -9px 0 0 -9px; }
+  .label { color: #9aa3b8; font-size: 13px; margin-bottom: 6px; }
+  #log {
+    width: min(92vw, 760px); background: #0b0e16; border: 2px solid #3a4058; border-radius: 12px;
+    padding: 12px 16px; font-size: 15px; line-height: 1.7; min-height: 60px; box-sizing: border-box;
+  }
+</style>
+</head>
+<body>
+<h1>🎮 手把測試</h1>
+<p class="sub">
+  藍牙連好 Joy-Con 之後，<b>先按一下手把上的任何按鈕</b>，瀏覽器才會讓網頁看到手把。<br>
+  按按鈕會亮黃燈、顯示編號；推小搖桿看看哪個「軸」在動。（建議用 Chrome）<br>
+  <a href="../index.html">← 回遊戲選單</a>
+</p>
+
+<div id="pads"><div class="pad">還沒偵測到手把…按一下手把上的任何按鈕試試看！</div></div>
+
+<p class="sub" style="margin-top:8px">最近按下的按鈕（可以截圖或抄下來回報）：</p>
+<div id="log"></div>
+
+<script>
+// 這一頁不是遊戲，是用來「看」手把傳了什麼資料給瀏覽器。
+// 每支手把都有：
+//   buttons（按鈕）：一串 true/false，按著就是 true
+//   axes（軸）：一串 -1 到 1 的數字，搖桿推到哪就變成多少
+// 遊戲就是讀這些數字來決定坦克要怎麼走！
+
+const 紀錄 = [];
+const 上次按著 = {};
+
+function 簡短名稱(名稱) {
+  return 名稱.replace(/\s*\([^()]*Vendor.*$/i, "");
+}
+
+function 更新畫面() {
+  const 手把們 = [...navigator.getGamepads()].filter((手把) => 手把);
+  let html = "";
+
+  for (const 手把 of 手把們) {
+    // 按鈕：每一個畫成圓圈，按著就亮
+    let 按鈕html = "";
+    手把.buttons.forEach((按鈕, 編號) => {
+      按鈕html += `<div class="btn ${按鈕.pressed ? "on" : ""}">${編號}</div>`;
+      // 剛按下去就記錄一筆
+      const 之前 = (上次按著[手把.index] || [])[編號];
+      if (按鈕.pressed && !之前) {
+        紀錄.unshift(`${簡短名稱(手把.id)}（第 ${手把.index} 支）按了 <b>${編號}</b> 號按鈕`);
+        if (紀錄.length > 8) 紀錄.pop();
+      }
+    });
+    上次按著[手把.index] = 手把.buttons.map((按鈕) => 按鈕.pressed);
+
+    // 軸：每一個畫成一條橫條，數字越大點點越右邊
+    let 軸html = "";
+    手把.axes.forEach((值, 編號) => {
+      const 位置 = Math.max(0, Math.min(1, (值 + 1) / 2)) * 134;
+      軸html += `<div class="axis">軸 ${編號}
+        <div class="bar"><i style="left:${位置}px"></i></div>
+        <span style="width:52px;text-align:right">${值.toFixed(2)}</span></div>`;
+    });
+
+    // 小搖桿：用軸 0（左右）和軸 1（上下）畫一個點
+    const x = 手把.axes[0] || 0;
+    const y = 手把.axes[1] || 0;
+    const 點x = 55 + Math.max(-1, Math.min(1, x)) * 45;
+    const 點y = 55 + Math.max(-1, Math.min(1, y)) * 45;
+
+    html += `<div class="pad">
+      <h2>第 ${手把.index} 支：${簡短名稱(手把.id)}</h2>
+      <div class="info">完整名稱：${手把.id}<br>
+        對應方式（mapping）：${手把.mapping || "（沒有，非標準）"}　｜
+        ${手把.buttons.length} 個按鈕、${手把.axes.length} 個軸</div>
+      <div class="row">
+        <div><div class="label">按鈕</div><div class="buttons">${按鈕html}</div></div>
+        <div><div class="label">軸 0 + 軸 1</div><div class="stick"><i style="left:${點x}px;top:${點y}px"></i></div></div>
+        <div class="axes"><div class="label">所有的軸</div>${軸html}</div>
+      </div>
+    </div>`;
+  }
+
+  if (手把們.length === 0) {
+    html = `<div class="pad">還沒偵測到手把…按一下手把上的任何按鈕試試看！</div>`;
+  }
+  document.getElementById("pads").innerHTML = html;
+  document.getElementById("log").innerHTML = 紀錄.join("<br>") || "（還沒按）";
+
+  requestAnimationFrame(更新畫面);
+}
+
+更新畫面();
+</script>
+</body>
+</html>

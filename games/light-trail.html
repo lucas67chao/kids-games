@@ -18,6 +18,7 @@
   #scoreboard span { font-weight: bold; }
   canvas { border: 3px solid #3a4058; border-radius: 6px; }
   #help { margin: 10px; color: #9aa3b8; font-size: 15px; text-align: center; line-height: 1.6; }
+  #pad-status { color: #9aa3b8; font-size: 14px; margin-top: 4px; }
   kbd {
     background: #2a3045; border: 1px solid #4a5270; border-radius: 4px;
     padding: 1px 6px; font-family: inherit; color: #e8ecf4;
@@ -30,7 +31,9 @@
 <canvas id="game"></canvas>
 <div id="help">
   左邊玩家：<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>　｜　右邊玩家：<kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd><br>
-  按 <kbd>空白鍵</kbd> 開始。撞到牆壁或光牆就輸了！
+  按 <kbd>空白鍵</kbd> 開始。撞到牆壁或光牆就輸了！<br>
+  用 Joy-Con：推小搖桿轉彎，按任何按鈕開始。
+  <div id="pad-status"></div>
 </div>
 
 <script>
@@ -47,6 +50,11 @@ const 贏幾局獲勝 = 3;      // 先贏幾局的人拿下整場比賽
 const 背景顏色 = "#0b0e16";
 const 格線顏色 = "#151a26";
 
+// ---------- 手把（Joy-Con）設定 ----------
+const 使用手把 = true;        // 改成 false 就只用鍵盤
+const 搖桿死區 = 0.5;         // 搖桿要推超過多少才算數（0 到 1，數字越大越不敏感）
+// 想知道每個按鈕的編號？打開選單裡的「🎮 手把測試」頁面看看！
+
 // 兩位玩家的資料。名字和顏色都可以改成你喜歡的！
 const 玩家們 = [
   {
@@ -55,6 +63,7 @@ const 玩家們 = [
     按鍵: { 上: "w", 下: "s", 左: "a", 右: "d" },
     起點: { x: 15, y: 25 },
     起始方向: "右",
+    搖桿旋轉: 0,   // 手把的上下左右歪掉了？改成 90、180 或 270 試試
   },
   {
     名字: "橘色火焰",
@@ -62,6 +71,7 @@ const 玩家們 = [
     按鍵: { 上: "ArrowUp", 下: "ArrowDown", 左: "ArrowLeft", 右: "ArrowRight" },
     起點: { x: 64, y: 25 },
     起始方向: "左",
+    搖桿旋轉: 0,
   },
 ];
 
@@ -90,6 +100,7 @@ let 場地 = [];
 let 狀態 = "等待開始";
 let 倒數秒數 = 3;
 let 這局結果 = "";
+let 結束時間 = 0;             // 這局結束的時間（手把要等一下才能開下一局，免得一直按開火不小心跳過）
 let 計時器 = null;
 
 // 每位玩家的分數
@@ -115,6 +126,24 @@ function 準備新的一局() {
   });
 }
 
+// ---------- 開始或下一局（空白鍵、手把按鈕都會用到） ----------
+function 按下開始() {
+  if (狀態 === "等待開始" || 狀態 === "這局結束") {
+    開始倒數();
+  } else if (狀態 === "整場結束") {
+    for (const 玩家 of 玩家們) 玩家.分數 = 0;
+    開始倒數();
+  }
+}
+
+// ---------- 換方向（鍵盤、手把都會用到） ----------
+function 換方向(玩家, 方向) {
+  // 不能直接掉頭（不然會撞到自己）
+  if (方向 !== 相反方向[玩家.方向]) {
+    玩家.下一個方向 = 方向;
+  }
+}
+
 // ---------- 鍵盤 ----------
 document.addEventListener("keydown", (事件) => {
   const 按下的鍵 = 事件.key.length === 1 ? 事件.key.toLowerCase() : 事件.key;
@@ -122,12 +151,7 @@ document.addEventListener("keydown", (事件) => {
   // 空白鍵：開始或下一局
   if (按下的鍵 === " ") {
     事件.preventDefault();
-    if (狀態 === "等待開始" || 狀態 === "這局結束") {
-      開始倒數();
-    } else if (狀態 === "整場結束") {
-      for (const 玩家 of 玩家們) 玩家.分數 = 0;
-      開始倒數();
-    }
+    按下開始();
     return;
   }
 
@@ -136,14 +160,109 @@ document.addEventListener("keydown", (事件) => {
     for (const 方向 in 玩家.按鍵) {
       if (玩家.按鍵[方向] === 按下的鍵) {
         事件.preventDefault();
-        // 不能直接掉頭（不然會撞到自己）
-        if (方向 !== 相反方向[玩家.方向]) {
-          玩家.下一個方向 = 方向;
-        }
+        換方向(玩家, 方向);
       }
     }
   }
 });
+
+// 角度（度）換成弧度，因為 Math.cos / Math.sin 要用弧度（跟 MATLAB 的 cos 一樣！）
+function 弧度(角度) {
+  return 角度 * Math.PI / 180;
+}
+
+// ---------- 手把（Joy-Con） ----------
+// 瀏覽器不會自己告訴我們手把被按了，要每一格畫面主動去「問」一次。
+// 小提醒：網頁打開後，要先按一下手把上的任何按鈕，瀏覽器才會讓網頁看到手把。
+const 上次按著 = {};   // 記錄每支手把上一次哪些按鈕是按著的，用來判斷「剛剛按下去」
+
+// 把連上的手把排好順序：左手 Joy-Con (L) 給玩家 1，右手 Joy-Con (R) 給玩家 2，
+// 其他手把就照連線的先後順序。
+function 排好手把() {
+  if (!使用手把 || !navigator.getGamepads) return [];
+  const 全部 = [...navigator.getGamepads()].filter((手把) => 手把);
+  const 順位 = (手把) => (手把.id.includes("(L)") ? 0 : 手把.id.includes("(R)") ? 1 : 2);
+  全部.sort((甲, 乙) => 順位(甲) - 順位(乙) || 甲.index - 乙.index);
+  return 全部.slice(0, 玩家們.length);
+}
+
+// 讀出搖桿推的方向：x 往右是正、y 往下是正，都在 -1 到 1 之間
+function 讀搖桿(手把, 旋轉角度) {
+  let x = 手把.axes[0] || 0;
+  let y = 手把.axes[1] || 0;
+  // 有些瀏覽器把 Joy-Con 的小搖桿當成「帽子開關」，放在第 9 號軸，
+  // 數值 -1、-0.71、-0.43…1 依序代表 上、右上、右…左上（共 8 個方向），沒推時大約是 1.29
+  const 帽子 = 手把.axes[9];
+  if (帽子 !== undefined && Math.abs(帽子) <= 1.05) {
+    const 第幾格 = Math.round((帽子 + 1) * 3.5);   // 0 到 7
+    x = Math.sin(弧度(第幾格 * 45));
+    y = -Math.cos(弧度(第幾格 * 45));
+  }
+  // 有些手把用十字鍵按鈕（12 上、13 下、14 左、15 右）
+  const 按 = (編號) => 手把.buttons[編號] && 手把.buttons[編號].pressed;
+  if (按(12)) y = -1;
+  if (按(13)) y = 1;
+  if (按(14)) x = -1;
+  if (按(15)) x = 1;
+  // 手把橫拿時方向可能歪掉，就把 (x, y) 轉一個角度。
+  // 這就是旋轉矩陣 [cos -sin; sin cos] * [x; y]，跟 MATLAB 裡一樣！
+  const 角 = 弧度(旋轉角度);
+  return {
+    x: x * Math.cos(角) - y * Math.sin(角),
+    y: x * Math.sin(角) + y * Math.cos(角),
+  };
+}
+
+// 每一格畫面呼叫一次：回傳每位玩家手把的狀態（沒有手把的玩家是 undefined）
+function 讀手把們() {
+  return 排好手把().map((手把, 編號) => {
+    const 現在按著 = 手把.buttons.map((按鈕) => 按鈕.pressed);
+    const 之前按著 = 上次按著[手把.index] || [];
+    上次按著[手把.index] = 現在按著;
+    return {
+      名稱: 手把.id,
+      搖桿: 讀搖桿(手把, 玩家們[編號].搖桿旋轉),
+      按著: 現在按著,
+      剛按下: 現在按著.map((按, 第幾個) => 按 && !之前按著[第幾個]),
+    };
+  });
+}
+
+// 在畫面下方顯示「誰拿哪支手把」
+function 顯示手把狀態(手把們) {
+  let 文字 = "🎮 還沒偵測到手把（藍牙連好後，先按一下手把上的任何按鈕）";
+  if (手把們.length > 0) {
+    文字 = "🎮 " + 手把們.map((手把, 編號) =>
+      `<span style="color:${玩家們[編號].顏色}">${玩家們[編號].名字}</span>：${簡短名稱(手把.名稱)}`
+    ).join("　｜　");
+  }
+  const 區塊 = document.getElementById("pad-status");
+  if (區塊.innerHTML !== 文字) 區塊.innerHTML = 文字;
+}
+
+function 簡短名稱(名稱) {
+  // 例如 "Joy-Con (L) (Vendor: 057e Product: 2006)" 只留下 "Joy-Con (L)"
+  return 名稱.replace(/\s*\([^()]*Vendor.*$/i, "");
+}
+
+// 每一格畫面（每秒大約 60 次）看一下手把
+function 手把迴圈() {
+  const 手把們 = 讀手把們();
+  手把們.forEach((手把, 編號) => {
+    // 按任何按鈕：開始或下一局（這局剛結束的 1 秒內不算）
+    if (手把.剛按下.includes(true) && Date.now() - 結束時間 > 1000) 按下開始();
+    // 搖桿推得夠用力，就看是左右推得多、還是上下推得多
+    const { x, y } = 手把.搖桿;
+    if (Math.max(Math.abs(x), Math.abs(y)) > 搖桿死區) {
+      let 方向;
+      if (Math.abs(x) > Math.abs(y)) 方向 = x > 0 ? "右" : "左";
+      else 方向 = y > 0 ? "下" : "上";
+      換方向(玩家們[編號], 方向);
+    }
+  });
+  顯示手把狀態(手把們);
+  requestAnimationFrame(手把迴圈);
+}
 
 // ---------- 倒數 3、2、1 ----------
 function 開始倒數() {
@@ -193,6 +312,7 @@ function 走一步() {
   // 4. 看看這局結束了沒
   const 活著的人 = 玩家們.filter((玩家) => 玩家.還活著);
   if (活著的人.length < 2) {
+    結束時間 = Date.now();
     clearInterval(計時器);
     if (活著的人.length === 1) {
       活著的人[0].分數 = 活著的人[0].分數 + 1;
@@ -292,6 +412,7 @@ function 更新分數() {
 // 一打開網頁就先準備好、畫出第一個畫面
 準備新的一局();
 畫畫面();
+手把迴圈();
 </script>
 </body>
 </html>
