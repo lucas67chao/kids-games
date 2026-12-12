@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<title>光跡對決</title>
+<style>
+  body {
+    margin: 0;
+    background: #10131c;
+    color: #e8ecf4;
+    font-family: "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  h1 { margin: 16px 0 4px; letter-spacing: 4px; }
+  #scoreboard { font-size: 22px; margin-bottom: 8px; }
+  #scoreboard span { font-weight: bold; }
+  canvas { border: 3px solid #3a4058; border-radius: 6px; }
+  #help { margin: 10px; color: #9aa3b8; font-size: 15px; text-align: center; line-height: 1.6; }
+  kbd {
+    background: #2a3045; border: 1px solid #4a5270; border-radius: 4px;
+    padding: 1px 6px; font-family: inherit; color: #e8ecf4;
+  }
+</style>
+</head>
+<body>
+<h1>光跡對決</h1>
+<div id="scoreboard"></div>
+<canvas id="game"></canvas>
+<div id="help">
+  左邊玩家：<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>　｜　右邊玩家：<kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd><br>
+  按 <kbd>空白鍵</kbd> 開始。撞到牆壁或光牆就輸了！
+</div>
+
+<script>
+// =====================================================
+//  遊戲設定：想改遊戲，先從這裡的數字開始改！
+// =====================================================
+
+const 格子大小 = 10;       // 每一格有幾個像素（越大，畫面越粗）
+const 場地寬 = 80;         // 場地橫向有幾格
+const 場地高 = 50;         // 場地直向有幾格
+const 每秒走幾步 = 12;     // 速度！數字越大跑越快
+const 贏幾局獲勝 = 3;      // 先贏幾局的人拿下整場比賽
+
+const 背景顏色 = "#0b0e16";
+const 格線顏色 = "#151a26";
+
+// 兩位玩家的資料。名字和顏色都可以改成你喜歡的！
+const 玩家們 = [
+  {
+    名字: "藍色閃電",
+    顏色: "#3ec5ff",
+    按鍵: { 上: "w", 下: "s", 左: "a", 右: "d" },
+    起點: { x: 15, y: 25 },
+    起始方向: "右",
+  },
+  {
+    名字: "橘色火焰",
+    顏色: "#ff8a2a",
+    按鍵: { 上: "ArrowUp", 下: "ArrowDown", 左: "ArrowLeft", 右: "ArrowRight" },
+    起點: { x: 64, y: 25 },
+    起始方向: "左",
+  },
+];
+
+// =====================================================
+//  下面是遊戲的程式。看得懂的話也可以改改看喔！
+// =====================================================
+
+const 畫布 = document.getElementById("game");
+const 筆 = 畫布.getContext("2d");
+畫布.width = 場地寬 * 格子大小;
+畫布.height = 場地高 * 格子大小;
+
+// 每個方向往 x、y 各移動多少格
+const 方向移動 = {
+  上: { x: 0, y: -1 },
+  下: { x: 0, y: 1 },
+  左: { x: -1, y: 0 },
+  右: { x: 1, y: 0 },
+};
+const 相反方向 = { 上: "下", 下: "上", 左: "右", 右: "左" };
+
+// 場地：記錄每一格被誰佔走了（0 = 空的，1 = 玩家1，2 = 玩家2）
+let 場地 = [];
+
+// 遊戲狀態："等待開始"、"倒數"、"比賽中"、"這局結束"、"整場結束"
+let 狀態 = "等待開始";
+let 倒數秒數 = 3;
+let 這局結果 = "";
+let 計時器 = null;
+
+// 每位玩家的分數
+for (const 玩家 of 玩家們) {
+  玩家.分數 = 0;
+}
+
+// ---------- 準備新的一局 ----------
+function 準備新的一局() {
+  // 把場地清空
+  場地 = [];
+  for (let y = 0; y < 場地高; y++) {
+    場地.push(new Array(場地寬).fill(0));
+  }
+  // 把玩家放回起點
+  玩家們.forEach((玩家, 編號) => {
+    玩家.x = 玩家.起點.x;
+    玩家.y = 玩家.起點.y;
+    玩家.方向 = 玩家.起始方向;
+    玩家.下一個方向 = 玩家.起始方向;
+    玩家.還活著 = true;
+    場地[玩家.y][玩家.x] = 編號 + 1;
+  });
+}
+
+// ---------- 鍵盤 ----------
+document.addEventListener("keydown", (事件) => {
+  const 按下的鍵 = 事件.key.length === 1 ? 事件.key.toLowerCase() : 事件.key;
+
+  // 空白鍵：開始或下一局
+  if (按下的鍵 === " ") {
+    事件.preventDefault();
+    if (狀態 === "等待開始" || 狀態 === "這局結束") {
+      開始倒數();
+    } else if (狀態 === "整場結束") {
+      for (const 玩家 of 玩家們) 玩家.分數 = 0;
+      開始倒數();
+    }
+    return;
+  }
+
+  // 方向鍵：改變玩家要走的方向
+  for (const 玩家 of 玩家們) {
+    for (const 方向 in 玩家.按鍵) {
+      if (玩家.按鍵[方向] === 按下的鍵) {
+        事件.preventDefault();
+        // 不能直接掉頭（不然會撞到自己）
+        if (方向 !== 相反方向[玩家.方向]) {
+          玩家.下一個方向 = 方向;
+        }
+      }
+    }
+  }
+});
+
+// ---------- 倒數 3、2、1 ----------
+function 開始倒數() {
+  準備新的一局();
+  狀態 = "倒數";
+  倒數秒數 = 3;
+  畫畫面();
+  const 倒數計時器 = setInterval(() => {
+    倒數秒數 = 倒數秒數 - 1;
+    if (倒數秒數 === 0) {
+      clearInterval(倒數計時器);
+      狀態 = "比賽中";
+      計時器 = setInterval(走一步, 1000 / 每秒走幾步);
+    }
+    畫畫面();
+  }, 700);
+}
+
+// ---------- 遊戲的心臟：每一步要做的事 ----------
+function 走一步() {
+  // 1. 算出每位玩家的新位置
+  for (const 玩家 of 玩家們) {
+    玩家.方向 = 玩家.下一個方向;
+    玩家.x = 玩家.x + 方向移動[玩家.方向].x;
+    玩家.y = 玩家.y + 方向移動[玩家.方向].y;
+  }
+
+  // 2. 檢查有沒有撞到東西
+  for (const 玩家 of 玩家們) {
+    const 撞牆 = 玩家.x < 0 || 玩家.x >= 場地寬 || 玩家.y < 0 || 玩家.y >= 場地高;
+    if (撞牆 || 場地[玩家.y][玩家.x] !== 0) {
+      玩家.還活著 = false;
+    }
+  }
+  // 兩個人的頭撞在一起：兩個都出局
+  const [甲, 乙] = 玩家們;
+  if (甲.x === 乙.x && 甲.y === 乙.y) {
+    甲.還活著 = false;
+    乙.還活著 = false;
+  }
+
+  // 3. 還活著的人在新位置留下光牆
+  玩家們.forEach((玩家, 編號) => {
+    if (玩家.還活著) 場地[玩家.y][玩家.x] = 編號 + 1;
+  });
+
+  // 4. 看看這局結束了沒
+  const 活著的人 = 玩家們.filter((玩家) => 玩家.還活著);
+  if (活著的人.length < 2) {
+    clearInterval(計時器);
+    if (活著的人.length === 1) {
+      活著的人[0].分數 = 活著的人[0].分數 + 1;
+      這局結果 = 活著的人[0].名字 + " 贏了這一局！";
+    } else {
+      這局結果 = "同歸於盡！平手！";
+    }
+    const 冠軍 = 玩家們.find((玩家) => 玩家.分數 >= 贏幾局獲勝);
+    if (冠軍) {
+      狀態 = "整場結束";
+      這局結果 = "🏆 " + 冠軍.名字 + " 拿下整場比賽！";
+    } else {
+      狀態 = "這局結束";
+    }
+  }
+
+  畫畫面();
+}
+
+// ---------- 把畫面畫出來 ----------
+function 畫畫面() {
+  // 背景
+  筆.fillStyle = 背景顏色;
+  筆.fillRect(0, 0, 畫布.width, 畫布.height);
+
+  // 淡淡的格線
+  筆.strokeStyle = 格線顏色;
+  筆.lineWidth = 1;
+  for (let x = 0; x <= 場地寬; x++) {
+    筆.beginPath();
+    筆.moveTo(x * 格子大小, 0);
+    筆.lineTo(x * 格子大小, 畫布.height);
+    筆.stroke();
+  }
+  for (let y = 0; y <= 場地高; y++) {
+    筆.beginPath();
+    筆.moveTo(0, y * 格子大小);
+    筆.lineTo(畫布.width, y * 格子大小);
+    筆.stroke();
+  }
+
+  // 光牆
+  for (let y = 0; y < 場地.length; y++) {
+    for (let x = 0; x < 場地寬; x++) {
+      const 誰的 = 場地[y][x];
+      if (誰的 !== 0) {
+        筆.fillStyle = 玩家們[誰的 - 1].顏色;
+        筆.globalAlpha = 0.75;
+        筆.fillRect(x * 格子大小, y * 格子大小, 格子大小, 格子大小);
+      }
+    }
+  }
+  筆.globalAlpha = 1;
+
+  // 玩家的車頭（亮一點、會發光）
+  for (const 玩家 of 玩家們) {
+    if (玩家.x === undefined) continue;
+    筆.shadowColor = 玩家.顏色;
+    筆.shadowBlur = 玩家.還活著 ? 15 : 0;
+    筆.fillStyle = 玩家.還活著 ? "#ffffff" : "#555";
+    筆.fillRect(玩家.x * 格子大小, 玩家.y * 格子大小, 格子大小, 格子大小);
+  }
+  筆.shadowBlur = 0;
+
+  // 中間的大字
+  if (狀態 === "等待開始") 寫大字("按空白鍵開始", "#ffffff");
+  if (狀態 === "倒數") 寫大字(倒數秒數 > 0 ? String(倒數秒數) : "衝！", "#ffffff");
+  if (狀態 === "這局結束") 寫大字(這局結果, "#ffffff", "按空白鍵進行下一局");
+  if (狀態 === "整場結束") 寫大字(這局結果, "#ffd84a", "按空白鍵再來一場");
+
+  更新分數();
+}
+
+function 寫大字(大標題, 顏色, 小標題) {
+  筆.fillStyle = "rgba(0, 0, 0, 0.55)";
+  筆.fillRect(0, 畫布.height / 2 - 60, 畫布.width, 120);
+  筆.textAlign = "center";
+  筆.fillStyle = 顏色;
+  筆.font = "bold 40px sans-serif";
+  筆.fillText(大標題, 畫布.width / 2, 畫布.height / 2 + (小標題 ? 0 : 14));
+  if (小標題) {
+    筆.fillStyle = "#c8cfdf";
+    筆.font = "20px sans-serif";
+    筆.fillText(小標題, 畫布.width / 2, 畫布.height / 2 + 38);
+  }
+}
+
+function 更新分數() {
+  const [甲, 乙] = 玩家們;
+  document.getElementById("scoreboard").innerHTML =
+    `<span style="color:${甲.顏色}">${甲.名字} ${甲.分數}</span>` +
+    `　:　` +
+    `<span style="color:${乙.顏色}">${乙.分數} ${乙.名字}</span>` +
+    `　<small style="color:#9aa3b8">（先贏 ${贏幾局獲勝} 局）</small>`;
+}
+
+// 一打開網頁就先準備好、畫出第一個畫面
+準備新的一局();
+畫畫面();
+</script>
+</body>
+</html>
