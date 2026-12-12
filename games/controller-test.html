@@ -102,8 +102,16 @@ function 更新畫面() {
     const 點x = 55 + Math.max(-1, Math.min(1, x)) * 45;
     const 點y = 55 + Math.max(-1, Math.min(1, y)) * 45;
 
+    // 兩支 Joy-Con 被 Chrome 合體成一支嗎？
+    const 合體 = /L\s*\+\s*R/i.test(手把.id) ||
+      (手把們.length === 1 && /joy-?con/i.test(手把.id) && !/\((L|R)\)/i.test(手把.id));
+    const 合體說明 = 合體 ? `<div class="info" style="color:#ffd84a">
+        👉 這是左右兩支 Joy-Con「合體」成的一支手把。遊戲會自動拆開：<br>
+        左邊那支 (L)：搖桿 = 軸 0、軸 1，方向鍵 = 12~15 號 → 給玩家 1<br>
+        右邊那支 (R)：搖桿 = 軸 2、軸 3，A B X Y = 0~3 號 → 給玩家 2</div>` : "";
+
     html += `<div class="pad">
-      <h2>第 ${手把.index} 支：${簡短名稱(手把.id)}</h2>
+      <h2>第 ${手把.index} 支：${簡短名稱(手把.id)}</h2>${合體說明}
       <div class="info">完整名稱：${手把.id}<br>
         對應方式（mapping）：${手把.mapping || "（沒有，非標準）"}　｜
         ${手把.buttons.length} 個按鈕、${手把.axes.length} 個軸</div>
