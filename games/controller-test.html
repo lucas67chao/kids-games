@@ -52,7 +52,7 @@
 
 <div id="pads"><div class="pad">還沒偵測到手把…按一下手把上的任何按鈕試試看！</div></div>
 
-<p class="sub" style="margin-top:8px">最近按下的按鈕（可以截圖或抄下來回報）：</p>
+<p class="sub" style="margin-top:8px">最近按下的按鈕、推到底的搖桿（可以截圖或抄下來回報）：</p>
 <div id="log"></div>
 
 <script>
@@ -64,6 +64,7 @@
 
 const 紀錄 = [];
 const 上次按著 = {};
+const 上次推的軸 = {};
 
 function 簡短名稱(名稱) {
   return 名稱.replace(/\s*\([^()]*Vendor.*$/i, "");
@@ -82,10 +83,21 @@ function 更新畫面() {
       const 之前 = (上次按著[手把.index] || [])[編號];
       if (按鈕.pressed && !之前) {
         紀錄.unshift(`${簡短名稱(手把.id)}（第 ${手把.index} 支）按了 <b>${編號}</b> 號按鈕`);
-        if (紀錄.length > 8) 紀錄.pop();
+        if (紀錄.length > 12) 紀錄.pop();
       }
     });
     上次按著[手把.index] = 手把.buttons.map((按鈕) => 按鈕.pressed);
+
+    // 搖桿推到底（超過 0.5）也記錄一筆，例如「軸 0 推到 +1」
+    手把.axes.forEach((值, 編號) => {
+      const 現在 = 值 > 0.5 && 值 <= 1.05 ? "+" : 值 < -0.5 ? "-" : "";
+      const 之前 = (上次推的軸[手把.index] || [])[編號] || "";
+      if (現在 && 現在 !== 之前) {
+        紀錄.unshift(`${簡短名稱(手把.id)}（第 ${手把.index} 支）<b>軸 ${編號}</b> 推到 <b>${現在}1</b>`);
+        if (紀錄.length > 12) 紀錄.pop();
+      }
+      (上次推的軸[手把.index] ||= [])[編號] = 現在;
+    });
 
     // 軸：每一個畫成一條橫條，數字越大點點越右邊
     let 軸html = "";
@@ -103,7 +115,7 @@ function 更新畫面() {
     const 點y = 55 + Math.max(-1, Math.min(1, y)) * 45;
 
     // 兩支 Joy-Con 被 Chrome 合體成一支嗎？
-    const 合體 = /L\s*\+\s*R/i.test(手把.id) ||
+    const 合體 = /L\s*[+/]\s*R/i.test(手把.id) ||
       (手把們.length === 1 && /joy-?con/i.test(手把.id) && !/\((L|R)\)/i.test(手把.id));
     const 合體說明 = 合體 ? `<div class="info" style="color:#ffd84a">
         👉 這是左右兩支 Joy-Con「合體」成的一支手把。遊戲會自動拆開：<br>
