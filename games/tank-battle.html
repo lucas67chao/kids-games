@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<title>坦克大亂鬥</title>
+<style>
+  body {
+    margin: 0;
+    background: #10131c;
+    color: #e8ecf4;
+    font-family: "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  h1 { margin: 16px 0 4px; letter-spacing: 4px; }
+  #scoreboard { font-size: 22px; margin-bottom: 8px; }
+  #scoreboard span { font-weight: bold; }
+  canvas { border: 3px solid #3a4058; border-radius: 6px; }
+  #help { margin: 10px; color: #9aa3b8; font-size: 15px; text-align: center; line-height: 1.6; }
+  kbd {
+    background: #2a3045; border: 1px solid #4a5270; border-radius: 4px;
+    padding: 1px 6px; font-family: inherit; color: #e8ecf4;
+  }
+  a { color: #5ad1ff; }
+</style>
+</head>
+<body>
+<h1>坦克大亂鬥</h1>
+<div id="scoreboard"></div>
+<canvas id="game"></canvas>
+<div id="help">
+  左邊玩家：<kbd>W</kbd><kbd>S</kbd> 前進後退、<kbd>A</kbd><kbd>D</kbd> 轉向、<kbd>F</kbd> 開火<br>
+  右邊玩家：<kbd>↑</kbd><kbd>↓</kbd> 前進後退、<kbd>←</kbd><kbd>→</kbd> 轉向、<kbd>Enter</kbd> 開火<br>
+  按 <kbd>空白鍵</kbd> 開始。每台坦克 3 條命，子彈碰到牆會反彈一次！<br>
+  <a href="../index.html">← 回遊戲選單</a>
+</div>
+
+<script>
+// =====================================================
+//  遊戲設定：想改遊戲，先從這裡的數字開始改！
+// =====================================================
+
+const 場地寬 = 900;           // 場地寬幾個像素
+const 場地高 = 560;           // 場地高幾個像素
+const 坦克大小 = 18;          // 坦克的半徑（越大越胖，越容易被打中）
+const 坦克速度 = 2.6;         // 每一格畫面前進幾個像素
+const 轉彎速度 = 3.5;         // 每一格畫面轉幾度
+const 子彈速度 = 7;           // 子彈飛多快
+const 子彈大小 = 5;           // 子彈的半徑
+const 子彈反彈次數 = 1;       // 子彈碰到牆可以反彈幾次（改成 0 就不會反彈）
+const 會打到自己 = false;     // 改成 true：反彈回來的子彈也會打中自己（更刺激！）
+const 同時最多幾顆子彈 = 3;   // 每個人場上最多同時有幾顆子彈
+const 開火間隔 = 300;         // 兩次開火之間至少要等幾毫秒
+const 生命數 = 3;             // 被打中幾次就輸掉這局
+const 贏幾局獲勝 = 3;         // 先贏幾局的人拿下整場比賽
+
+const 背景顏色 = "#0b0e16";
+const 牆壁顏色 = "#4a5270";
+
+// 障礙物：每一個都是一個長方形 { x, y, 寬, 高 }。
+// 想設計自己的地圖？在這裡加、刪或移動長方形就好！
+const 障礙物們 = [
+  { x: 200, y: 110, 寬: 30, 高: 140 },
+  { x: 200, y: 310, 寬: 30, 高: 140 },
+  { x: 670, y: 110, 寬: 30, 高: 140 },
+  { x: 670, y: 310, 寬: 30, 高: 140 },
+  { x: 400, y: 250, 寬: 100, 高: 60 },
+  { x: 380, y: 60,  寬: 140, 高: 25 },
+  { x: 380, y: 475, 寬: 140, 高: 25 },
+];
+
+// 兩位玩家的資料。名字和顏色都可以改成你喜歡的！
+// 角度：0 = 朝右，90 = 朝下，180 = 朝左，270 = 朝上
+const 玩家們 = [
+  {
+    名字: "藍色鐵甲",
+    顏色: "#3ec5ff",
+    按鍵: { 前進: "w", 後退: "s", 左轉: "a", 右轉: "d", 開火: "f" },
+    起點: { x: 80, y: 280 },
+    起始角度: 0,
+  },
+  {
+    名字: "橘色重炮",
+    顏色: "#ff8a2a",
+    按鍵: { 前進: "ArrowUp", 後退: "ArrowDown", 左轉: "ArrowLeft", 右轉: "ArrowRight", 開火: "Enter" },
+    起點: { x: 820, y: 280 },
+    起始角度: 180,
+  },
+];
+
+// =====================================================
+//  下面是遊戲的程式。看得懂的話也可以改改看喔！
+// =====================================================
+
+const 畫布 = document.getElementById("game");
+const 筆 = 畫布.getContext("2d");
+畫布.width = 場地寬;
+畫布.height = 場地高;
+
+// 遊戲狀態："等待開始"、"倒數"、"比賽中"、"這局結束"、"整場結束"
+let 狀態 = "等待開始";
+let 倒數秒數 = 3;
+let 這局結果 = "";
+let 子彈們 = [];             // 場上所有飛行中的子彈
+let 爆炸們 = [];             // 被打中時的小爆炸特效
+const 按住的鍵 = {};          // 記錄現在哪些鍵被按住
+
+for (const 玩家 of 玩家們) {
+  玩家.分數 = 0;
+}
+
+// 角度（度）換成弧度，因為 Math.cos / Math.sin 要用弧度（跟 MATLAB 的 cos 一樣！）
+function 弧度(角度) {
+  return 角度 * Math.PI / 180;
+}
+
+// ---------- 準備新的一局 ----------
+function 準備新的一局() {
+  子彈們 = [];
+  爆炸們 = [];
+  for (const 玩家 of 玩家們) {
+    玩家.x = 玩家.起點.x;
+    玩家.y = 玩家.起點.y;
+    玩家.角度 = 玩家.起始角度;
+    玩家.生命 = 生命數;
+    玩家.上次開火時間 = 0;
+    玩家.被打中閃爍 = 0;
+  }
+}
+
+// ---------- 鍵盤 ----------
+function 整理按鍵(事件) {
+  return 事件.key.length === 1 ? 事件.key.toLowerCase() : 事件.key;
+}
+
+document.addEventListener("keydown", (事件) => {
+  const 按下的鍵 = 整理按鍵(事件);
+
+  // 空白鍵：開始或下一局
+  if (按下的鍵 === " ") {
+    事件.preventDefault();
+    if (狀態 === "等待開始" || 狀態 === "這局結束") {
+      開始倒數();
+    } else if (狀態 === "整場結束") {
+      for (const 玩家 of 玩家們) 玩家.分數 = 0;
+      開始倒數();
+    }
+    return;
+  }
+
+  for (const 玩家 of 玩家們) {
+    for (const 動作 in 玩家.按鍵) {
+      if (玩家.按鍵[動作] === 按下的鍵) {
+        事件.preventDefault();
+        if (動作 === "開火" && 狀態 === "比賽中") 開火(玩家);
+      }
+    }
+  }
+  按住的鍵[按下的鍵] = true;
+});
+
+document.addEventListener("keyup", (事件) => {
+  按住的鍵[整理按鍵(事件)] = false;
+});
+
+// ---------- 倒數 3、2、1 ----------
+function 開始倒數() {
+  準備新的一局();
+  狀態 = "倒數";
+  倒數秒數 = 3;
+  const 倒數計時器 = setInterval(() => {
+    倒數秒數 = 倒數秒數 - 1;
+    if (倒數秒數 === 0) {
+      clearInterval(倒數計時器);
+      狀態 = "比賽中";
+    }
+  }, 700);
+}
+
+// ---------- 開火 ----------
+function 開火(玩家) {
+  const 現在 = Date.now();
+  const 我的子彈數 = 子彈們.filter((子彈) => 子彈.主人 === 玩家).length;
+  if (現在 - 玩家.上次開火時間 < 開火間隔) return;   // 還在冷卻
+  if (我的子彈數 >= 同時最多幾顆子彈) return;         // 子彈太多了
+  // 子彈從砲管的尖端射出去
+  const 方向x = Math.cos(弧度(玩家.角度));
+  const 方向y = Math.sin(弧度(玩家.角度));
+  const 新子彈 = {
+    x: 玩家.x + 方向x * (坦克大小 + 8),
+    y: 玩家.y + 方向y * (坦克大小 + 8),
+    速度x: 方向x * 子彈速度,
+    速度y: 方向y * 子彈速度,
+    主人: 玩家,
+    剩下反彈: 子彈反彈次數,
+    彈過了嗎: false,
+  };
+  // 砲管頂著牆的時候不能開火（不然子彈會卡在牆裡）
+  if (撞到牆或障礙物(新子彈)) return;
+  玩家.上次開火時間 = 現在;
+  子彈們.push(新子彈);
+}
+
+// ---------- 碰撞檢查 ----------
+// 一個圓（中心 x, y、半徑 r）有沒有碰到某個長方形？
+function 圓碰長方形(x, y, r, 方塊) {
+  const 最近x = Math.max(方塊.x, Math.min(x, 方塊.x + 方塊.寬));
+  const 最近y = Math.max(方塊.y, Math.min(y, 方塊.y + 方塊.高));
+  const dx = x - 最近x;
+  const dy = y - 最近y;
+  return dx * dx + dy * dy < r * r;
+}
+
+// 這個位置是不是撞到牆、障礙物（或另一台坦克）了？
+function 撞到東西(x, y, r, 自己) {
+  if (x - r < 0 || x + r > 場地寬 || y - r < 0 || y + r > 場地高) return true;
+  for (const 方塊 of 障礙物們) {
+    if (圓碰長方形(x, y, r, 方塊)) return true;
+  }
+  for (const 別人 of 玩家們) {
+    if (別人 !== 自己 && Math.hypot(x - 別人.x, y - 別人.y) < r + 坦克大小) return true;
+  }
+  return false;
+}
+
+// ---------- 遊戲的心臟：每一格畫面要做的事 ----------
+function 更新() {
+  if (狀態 !== "比賽中") return;
+
+  // 1. 移動坦克
+  for (const 玩家 of 玩家們) {
+    if (按住的鍵[玩家.按鍵.左轉]) 玩家.角度 -= 轉彎速度;
+    if (按住的鍵[玩家.按鍵.右轉]) 玩家.角度 += 轉彎速度;
+
+    let 走多少 = 0;
+    if (按住的鍵[玩家.按鍵.前進]) 走多少 += 坦克速度;
+    if (按住的鍵[玩家.按鍵.後退]) 走多少 -= 坦克速度 * 0.6;   // 倒車慢一點
+
+    const 新x = 玩家.x + Math.cos(弧度(玩家.角度)) * 走多少;
+    const 新y = 玩家.y + Math.sin(弧度(玩家.角度)) * 走多少;
+    // 分開試 x 和 y，這樣撞牆時還能沿著牆滑動
+    if (!撞到東西(新x, 玩家.y, 坦克大小, 玩家)) 玩家.x = 新x;
+    if (!撞到東西(玩家.x, 新y, 坦克大小, 玩家)) 玩家.y = 新y;
+
+    if (玩家.被打中閃爍 > 0) 玩家.被打中閃爍 -= 1;
+  }
+
+  // 2. 移動子彈
+  for (const 子彈 of 子彈們) {
+    // 先走 x，撞到東西就把 x 速度反過來（反彈）
+    子彈.x += 子彈.速度x;
+    if (撞到牆或障礙物(子彈)) {
+      子彈.x -= 子彈.速度x;
+      子彈.速度x = -子彈.速度x;
+      用掉一次反彈(子彈);
+    }
+    // 再走 y，一樣的道理
+    子彈.y += 子彈.速度y;
+    if (撞到牆或障礙物(子彈)) {
+      子彈.y -= 子彈.速度y;
+      子彈.速度y = -子彈.速度y;
+      用掉一次反彈(子彈);
+    }
+
+    // 3. 有沒有打中坦克？
+    for (const 玩家 of 玩家們) {
+      if (子彈.要刪掉) break;
+      // 自己的子彈：只有「會打到自己」打開、而且反彈過，才會打中自己
+      if (玩家 === 子彈.主人 && !(會打到自己 && 子彈.彈過了嗎)) continue;
+      if (Math.hypot(子彈.x - 玩家.x, 子彈.y - 玩家.y) < 坦克大小 + 子彈大小) {
+        玩家.生命 -= 1;
+        玩家.被打中閃爍 = 20;
+        子彈.要刪掉 = true;
+        爆炸們.push({ x: 子彈.x, y: 子彈.y, 大小: 5, 顏色: 玩家.顏色 });
+      }
+    }
+  }
+  子彈們 = 子彈們.filter((子彈) => !子彈.要刪掉);
+
+  // 爆炸特效慢慢變大、消失
+  for (const 爆炸 of 爆炸們) 爆炸.大小 += 2;
+  爆炸們 = 爆炸們.filter((爆炸) => 爆炸.大小 < 40);
+
+  // 4. 看看這局結束了沒
+  const 活著的人 = 玩家們.filter((玩家) => 玩家.生命 > 0);
+  if (活著的人.length < 2) {
+    if (活著的人.length === 1) {
+      活著的人[0].分數 += 1;
+      這局結果 = 活著的人[0].名字 + " 贏了這一局！";
+    } else {
+      這局結果 = "同歸於盡！平手！";
+    }
+    const 冠軍 = 玩家們.find((玩家) => 玩家.分數 >= 贏幾局獲勝);
+    if (冠軍) {
+      狀態 = "整場結束";
+      這局結果 = "🏆 " + 冠軍.名字 + " 拿下整場比賽！";
+    } else {
+      狀態 = "這局結束";
+    }
+  }
+}
+
+function 撞到牆或障礙物(子彈) {
+  if (子彈.x < 子彈大小 || 子彈.x > 場地寬 - 子彈大小) return true;
+  if (子彈.y < 子彈大小 || 子彈.y > 場地高 - 子彈大小) return true;
+  return 障礙物們.some((方塊) => 圓碰長方形(子彈.x, 子彈.y, 子彈大小, 方塊));
+}
+
+function 用掉一次反彈(子彈) {
+  子彈.彈過了嗎 = true;
+  子彈.剩下反彈 -= 1;
+  if (子彈.剩下反彈 < 0) 子彈.要刪掉 = true;   // 反彈次數用完，子彈消失
+}
+
+// ---------- 把畫面畫出來 ----------
+function 畫畫面() {
+  // 背景
+  筆.fillStyle = 背景顏色;
+  筆.fillRect(0, 0, 畫布.width, 畫布.height);
+
+  // 障礙物
+  筆.fillStyle = 牆壁顏色;
+  for (const 方塊 of 障礙物們) {
+    筆.fillRect(方塊.x, 方塊.y, 方塊.寬, 方塊.高);
+  }
+
+  // 坦克
+  for (const 玩家 of 玩家們) 畫坦克(玩家);
+
+  // 子彈
+  for (const 子彈 of 子彈們) {
+    筆.fillStyle = 子彈.主人.顏色;
+    筆.shadowColor = 子彈.主人.顏色;
+    筆.shadowBlur = 10;
+    筆.beginPath();
+    筆.arc(子彈.x, 子彈.y, 子彈大小, 0, Math.PI * 2);
+    筆.fill();
+  }
+  筆.shadowBlur = 0;
+
+  // 爆炸
+  for (const 爆炸 of 爆炸們) {
+    筆.strokeStyle = 爆炸.顏色;
+    筆.globalAlpha = 1 - 爆炸.大小 / 40;
+    筆.lineWidth = 4;
+    筆.beginPath();
+    筆.arc(爆炸.x, 爆炸.y, 爆炸.大小, 0, Math.PI * 2);
+    筆.stroke();
+  }
+  筆.globalAlpha = 1;
+
+  // 中間的大字
+  if (狀態 === "等待開始") 寫大字("按空白鍵開始", "#ffffff");
+  if (狀態 === "倒數") 寫大字(倒數秒數 > 0 ? String(倒數秒數) : "開火！", "#ffffff");
+  if (狀態 === "這局結束") 寫大字(這局結果, "#ffffff", "按空白鍵進行下一局");
+  if (狀態 === "整場結束") 寫大字(這局結果, "#ffd84a", "按空白鍵再來一場");
+
+  更新分數();
+}
+
+function 畫坦克(玩家) {
+  // 被打中時會一閃一閃
+  if (玩家.被打中閃爍 > 0 && Math.floor(玩家.被打中閃爍 / 3) % 2 === 0) return;
+  const 顏色 = 玩家.生命 > 0 ? 玩家.顏色 : "#555";
+
+  筆.save();
+  筆.translate(玩家.x, 玩家.y);   // 把筆移到坦克中心
+  筆.rotate(弧度(玩家.角度));      // 再把整張紙轉到坦克的方向
+
+  // 履帶
+  筆.fillStyle = "#222836";
+  筆.fillRect(-坦克大小, -坦克大小, 坦克大小 * 2, 7);
+  筆.fillRect(-坦克大小, 坦克大小 - 7, 坦克大小 * 2, 7);
+  // 車身
+  筆.fillStyle = 顏色;
+  筆.fillRect(-坦克大小 + 2, -坦克大小 + 5, 坦克大小 * 2 - 4, 坦克大小 * 2 - 10);
+  // 砲塔和砲管
+  筆.fillStyle = "#ffffff";
+  筆.fillRect(0, -3, 坦克大小 + 10, 6);
+  筆.beginPath();
+  筆.arc(0, 0, 坦克大小 * 0.45, 0, Math.PI * 2);
+  筆.fill();
+  筆.restore();
+
+  // 頭上的愛心 = 剩下幾條命
+  筆.font = "14px sans-serif";
+  筆.textAlign = "center";
+  筆.fillStyle = "#ff4d6d";
+  筆.fillText("♥".repeat(Math.max(玩家.生命, 0)), 玩家.x, 玩家.y - 坦克大小 - 10);
+}
+
+function 寫大字(大標題, 顏色, 小標題) {
+  筆.fillStyle = "rgba(0, 0, 0, 0.55)";
+  筆.fillRect(0, 畫布.height / 2 - 60, 畫布.width, 120);
+  筆.textAlign = "center";
+  筆.fillStyle = 顏色;
+  筆.font = "bold 40px sans-serif";
+  筆.fillText(大標題, 畫布.width / 2, 畫布.height / 2 + (小標題 ? 0 : 14));
+  if (小標題) {
+    筆.fillStyle = "#c8cfdf";
+    筆.font = "20px sans-serif";
+    筆.fillText(小標題, 畫布.width / 2, 畫布.height / 2 + 38);
+  }
+}
+
+function 更新分數() {
+  const [甲, 乙] = 玩家們;
+  document.getElementById("scoreboard").innerHTML =
+    `<span style="color:${甲.顏色}">${甲.名字} ${甲.分數}</span>` +
+    `　:　` +
+    `<span style="color:${乙.顏色}">${乙.分數} ${乙.名字}</span>` +
+    `　<small style="color:#9aa3b8">（先贏 ${贏幾局獲勝} 局）</small>`;
+}
+
+// ---------- 遊戲迴圈：每秒大約 60 次，先算、再畫 ----------
+function 遊戲迴圈() {
+  更新();
+  畫畫面();
+  requestAnimationFrame(遊戲迴圈);
+}
+
+// 一打開網頁就先準備好，開始跑迴圈
+準備新的一局();
+遊戲迴圈();
+</script>
+</body>
+</html>
